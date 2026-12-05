@@ -1,0 +1,292 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>电动三轮车 · 室内 3D (3d-edit S档)</title>
+<style>
+  html,body{margin:0;height:100%;background:#23262b;overflow:hidden;font-family:system-ui,"Microsoft YaHei",sans-serif}
+  #hud{position:fixed;top:14px;left:16px;color:#d8dce2;font-size:13px;user-select:none;text-shadow:0 1px 3px #000}
+  #hud b{color:#8ab4ff}
+  #tip{position:fixed;bottom:12px;left:16px;color:#9aa2ad;font-size:12px;user-select:none}
+  #mode{position:fixed;top:14px;right:16px;color:#ffd479;font-size:13px;user-select:none;text-shadow:0 1px 3px #000}
+</style>
+<script type="importmap">
+{ "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="hud"><b>电动三轮车 · 3D</b>(室内棚拍·无太阳光)· S 档 1单位=1米<br>拖动旋转 · 滚轮缩放 · <b>6/7/8/9/0</b> 机位 · <b>M</b>测量 · <b>G</b> 导出GLB</div>
+<div id="mode">载货电动三轮车 · 1.7m</div>
+<div id="tip">机位: 6=主视 7=侧 8=尾 9=俯 0=贴地 · 拖动旋转 · 滚轮缩放</div>
+
+<script type="importmap" id="patches-json">
+{ "pal": {
+    "body": 0xc23b2e, "bodyDark": 0x8f2a20, "bed": 0x9aa5ad, "bedRail": 0x7d868d,
+    "tire": 0x1a1a1c, "hub": 0xc9ced6, "seat": 0x18181a, "frame": 0x2b2f33,
+    "floor": 0x6f7378, "wall": 0x9a948c, "ceil": 0xb5b2ab, "panelLight": 0xfff3da
+  },
+  "wheelR": 0.205, "tireR": 0.062,
+  "dims": { "frontX": 0.74, "rearX": -0.42, "rearZ": 0.40, "bedL": 0.98, "bedW": 0.74, "bedH": 0.40 }
+}
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+
+/* ================= 种子确定性(铁律2) ================= */
+function mulberry32(a){return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+const SEED = 20261205;
+const rand = mulberry32(SEED);
+
+/* ================= MANIFEST 参数说明书(P1 参数路由入口) ================= */
+/* 尺寸单位: 米(S档铁律) — 改这里即可参数化重建 */
+const MANIFEST = {
+  sceneType: '单物体·载货电动三轮车',
+  unit: 'm',
+  body:  { len: 0.62, w: 0.30, h: 0.34, x: 0.52, y: 0.58 },      /* 车头罩 */
+  bed:   { len: 0.98, w: 0.74, floorY: 0.40, railH: 0.26, x: -0.38 }, /* 车斗 */
+  wheel: { r: 0.205, tire: 0.062, frontX: 0.74, rearX: -0.42, rearZ: 0.40 },
+  seat:  { x: 0.16, y: 0.56 },
+  handlebarY: 0.86,
+  battery: { x: 0.10, y: 0.34 },
+  fog: 0.028,                                                    /* 室内: 仅柔化远角 */
+  bloom: { threshold: 1.6, strength: 0.28, radius: 0.45 },
+  camera: { fov: 40, near: 0.01, far: 100 }
+};
+/*/*@锚点@* wheel-front*/   /* 前轮: 改 MANIFEST.wheel.r */
+/*/*@锚点@* wheel-rear*/    /* 后双轮: 改 MANIFEST.wheel.rearX/rearZ */
+/*/*@锚点@* cargo-bed*/     /* 车斗: 改 MANIFEST.bed */
+/*/*@锚点@* cabin*/         /* 车头罩+座椅+车把: 改 MANIFEST.body/seat */
+/*/*@锚点@* lighting*/      /* 灯光: 改 PATCHES.pal.panelLight / 灯位 */
+
+/* ================= PATCHES 数据区(P2/P3 路由的数据层) ================= */
+const PATCHES = {
+  pal: {
+    body: 0xc23b2e, bodyDark: 0x8f2a20, bed: 0x9aa5ad, bedRail: 0x7d868d,
+    tire: 0x1a1a1c, hub: 0xc9ced6, seat: 0x18181a, frame: 0x2b2f33,
+    floor: 0x8f9296, wall: 0xd8d4cc, ceil: 0xe8e6e0, panelLight: 0xfff3da,
+    headlight: 0xfff6d8
+  },
+  wheelR: MANIFEST.wheel.r, tireR: MANIFEST.wheel.tire,
+  dims: MANIFEST
+};
+
+/* ================= 渲染器/场景/相机 ================= */
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setSize(innerWidth, innerHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.0;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x7d7a74);
+scene.fog = new THREE.FogExp2(0x7d7a74, MANIFEST.fog);
+
+const camera = new THREE.PerspectiveCamera(MANIFEST.camera.fov, innerWidth/innerHeight,
+                                           MANIFEST.camera.near, MANIFEST.camera.far);
+camera.position.set(2.35, 1.45, 2.55);
+
+const composer = new EffectComposer(renderer);
+composer.addPass(new RenderPass(scene, camera));
+const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight),
+                                  MANIFEST.bloom.strength, MANIFEST.bloom.radius, MANIFEST.bloom.threshold);
+composer.addPass(bloom);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0, 0.62, 0);
+controls.enableDamping = true;
+controls.minDistance = 0.5;
+controls.maxDistance = 14;
+controls.maxPolarAngle = Math.PI * 0.52;
+
+/* ================= 室内环境(无太阳光: 吸顶灯板+射灯) ================= */
+const M = MANIFEST;
+const room = new THREE.Group(); room.name = 'room'; scene.add(room);
+
+/* 地面: 混凝土 */
+const floorMat = new THREE.MeshStandardMaterial({ color: PATCHES.pal.floor, roughness: 0.94, metalness: 0.02 });
+const floor = new THREE.Mesh(new THREE.PlaneGeometry(9, 7), floorMat);
+floor.rotation.x = -Math.PI/2; floor.receiveShadow = true;
+room.add(floor);
+/* 地面格线(车库地坪缝) */
+const grid = new THREE.GridHelper(9, 18, 0x7e8186, 0x8e9196);
+grid.material.opacity = 0.16; grid.material.transparent = true;
+grid.position.y = 0.002; room.add(grid);
+
+/* 墙×2(背+左) + 踢脚线 */
+const wallMat = new THREE.MeshStandardMaterial({ color: PATCHES.pal.wall, roughness: 0.96 });
+const wallB = new THREE.Mesh(new THREE.PlaneGeometry(9, 3.2), wallMat);
+wallB.position.set(0, 1.6, -2.4); wallB.receiveShadow = true;
+room.add(wallB);
+const wallL = new THREE.Mesh(new THREE.PlaneGeometry(7, 3.2), wallMat.clone());
+wallL.rotation.y = Math.PI/2; wallL.position.set(-3.2, 1.6, 0.8); wallL.receiveShadow = true;
+room.add(wallL);
+
+/* 吸顶灯板×2(自发光 → bloom 轻溢出) */
+for (const px of [-0.9, 0.9]) {
+  const panel = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.05, 0.5),
+    new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: PATCHES.pal.panelLight, emissiveIntensity: 2.6 }));
+  panel.position.set(px, 2.95, -0.2); room.add(panel);
+}
+/* 射灯×2(室内主照明, castShadow; 无太阳光) */
+const spotA = new THREE.SpotLight(0xfff0dd, 400, 14, 0.9, 0.55, 1.6);
+spotA.position.set(-0.9, 2.9, -0.2); spotA.castShadow = true;
+spotA.shadow.mapSize.set(2048, 2048);
+spotA.shadow.camera.near = 0.5; spotA.shadow.camera.far = 8; spotA.shadow.bias = -0.0004;
+room.add(spotA); room.add(spotA.target);
+const spotB = new THREE.SpotLight(0xdde6ff, 350, 14, 1.0, 0.6, 1.6);
+spotB.position.set(1.4, 2.9, 0.7); room.add(spotB); room.add(spotB.target);
+const ambIndoor = new THREE.AmbientLight(0xcfd2d8, 0.85);
+const hemi = new THREE.HemisphereLight(0xe8ecf2, 0x5a5e66, 0.9);
+room.add(hemi);
+room.add(ambIndoor);
+
+/* ================= 电动三轮车(程序化建模, 全部 1:1 实物尺寸) ================= */
+const TRI = new THREE.Group(); TRI.name = 'tricycle'; scene.add(TRI);
+const matBody  = new THREE.MeshStandardMaterial({ color: PATCHES.pal.body, roughness: 0.42, metalness: 0.25 });
+const matBodyD = new THREE.MeshStandardMaterial({ color: PATCHES.pal.bodyDark, roughness: 0.5, metalness: 0.2 });
+const matBed   = new THREE.MeshStandardMaterial({ color: PATCHES.pal.bed, roughness: 0.55, metalness: 0.55 });
+const matRail  = new THREE.MeshStandardMaterial({ color: PATCHES.pal.bedRail, roughness: 0.5, metalness: 0.6 });
+const matTire  = new THREE.MeshStandardMaterial({ color: PATCHES.pal.tire, roughness: 0.95 });
+const matHub   = new THREE.MeshStandardMaterial({ color: PATCHES.pal.hub, roughness: 0.3, metalness: 0.85 });
+const matSeat  = new THREE.MeshStandardMaterial({ color: PATCHES.pal.seat, roughness: 0.8 });
+const matFrame = new THREE.MeshStandardMaterial({ color: PATCHES.pal.frame, roughness: 0.5, metalness: 0.4 });
+const matDark  = new THREE.MeshStandardMaterial({ color: 0x24262a, roughness: 0.6, metalness: 0.3 });
+
+function box(w, h, d, mat, x, y, z, id) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+  m.position.set(x, y, z); m.castShadow = true; m.receiveShadow = true;
+  if (id) m.name = id;
+  TRI.add(m); return m;
+}
+function wheel(x, y, z, id) {
+  const g = new THREE.Group(); g.name = id; g.position.set(x, y, z);
+  const tire = new THREE.Mesh(new THREE.TorusGeometry(MANIFEST.wheel.r - MANIFEST.wheel.tire/2 + 0.02, MANIFEST.wheel.tire, 18, 40), matTire);
+  g.add(tire);
+  const hub = new THREE.Mesh(new THREE.CylinderGeometry(MANIFEST.wheel.r*0.42, MANIFEST.wheel.r*0.42, MANIFEST.wheel.tire*1.15, 24), matHub);
+  hub.rotation.x = Math.PI/2; g.add(hub);
+  for (let i = 0; i < 5; i++) {
+    const sp = new THREE.Mesh(new THREE.BoxGeometry(MANIFEST.wheel.r*1.6, 0.024, 0.03), matHub);
+    sp.rotation.z = i * Math.PI/5; g.add(sp);
+  }
+  TRI.add(g); return g;
+}
+
+/* 前轮(单轮, 中线) */
+wheel(MANIFEST.wheel.frontX, MANIFEST.wheel.r + 0.02, 0, 'wheel-front');
+/* 后双轮 */
+wheel(MANIFEST.wheel.rearX, MANIFEST.wheel.r + 0.02,  MANIFEST.wheel.rearZ, 'wheel-rear-l');
+wheel(MANIFEST.wheel.rearX, MANIFEST.wheel.r + 0.02, -MANIFEST.wheel.rearZ, 'wheel-rear-r');
+
+/* 主梁底盘 */
+box(1.28, 0.07, 0.10, matFrame, -0.05, 0.34, 0, 'frame-main');
+/* 车头罩(圆角观感: 主体+前脸) */
+box(MANIFEST.body.w, MANIFEST.body.h, MANIFEST.body.len, matBody, MANIFEST.body.x, MANIFEST.body.y, 0, 'cabin');
+box(MANIFEST.body.w + 0.02, 0.10, MANIFEST.body.len * 0.72, matBodyD, MANIFEST.body.x + 0.02, MANIFEST.body.y - MANIFEST.body.h/2 + 0.05, 0, 'cabin-skirt');
+/* 前大灯(自发光) */
+const headlight = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.05, 20),
+  new THREE.MeshStandardMaterial({ color: 0xfffbe8, emissive: PATCHES.pal.headlight, emissiveIntensity: 1.6 }));
+headlight.rotation.z = Math.PI/2;
+headlight.position.set(MANIFEST.body.x + MANIFEST.body.len/2 + 0.01, 0.66, 0);
+TRI.add(headlight);
+/* 车把+前叉 */
+const fork = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.025, 0.34, 12), matFrame);
+fork.position.set(MANIFEST.wheel.frontX - 0.06, 0.58, 0); fork.rotation.z = 0.22;
+TRI.add(fork);
+const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.52, 12), matDark);
+bar.rotation.x = Math.PI/2; bar.rotation.z = 0.18;
+bar.position.set(MANIFEST.wheel.frontX - 0.14, 0.86, 0);
+TRI.add(bar);
+/* 车座+靠背 */
+const seat = box(0.34, 0.07, 0.34, matSeat, MANIFEST.seat.x, MANIFEST.seat.y, 0, 'seat');
+box(0.05, 0.20, 0.30, matSeat, MANIFEST.seat.x - 0.16, MANIFEST.seat.y + 0.12, 0, 'seat-back');
+/* 电瓶箱 */
+box(0.30, 0.22, 0.24, matDark, MANIFEST.battery.x, MANIFEST.battery.y, 0, 'battery');
+
+/* 车斗(地板+四护栏, 镀锌质感) */
+const bx = MANIFEST.bed.x, by = MANIFEST.bed.floorY, bl = MANIFEST.bed.len, bw = MANIFEST.bed.w;
+box(bl, 0.05, bw, matBed, bx, by, 0, 'bed-floor');
+box(0.03, MANIFEST.bed.railH, bw, matRail, bx + bl/2, by + MANIFEST.bed.railH/2, 0, 'bed-rail-f');
+box(0.03, MANIFEST.bed.railH, bw, matRail, bx - bl/2, by + MANIFEST.bed.railH/2, 0, 'bed-rail-b');
+box(bl, MANIFEST.bed.railH, 0.03, matRail, bx, by + MANIFEST.bed.railH/2,  bw/2, 'bed-rail-l');
+box(bl, MANIFEST.bed.railH, 0.03, matRail, bx, by + MANIFEST.bed.railH/2, -bw/2, 'bed-rail-r');
+/* 挡泥板(后双轮) */
+const fender = new THREE.Mesh(new THREE.CylinderGeometry(MANIFEST.wheel.r + 0.05, MANIFEST.wheel.r + 0.05, 0.30, 24, 1, true, 0, Math.PI), matBodyD);
+fender.rotation.x = Math.PI/2; fender.position.set(MANIFEST.wheel.rearX, MANIFEST.wheel.r + 0.02, 0);
+TRI.add(fender);
+
+/* ================= 自检 ================= */
+const __box = new THREE.Box3().setFromObject(TRI);
+const __sz = new THREE.Vector3(); __box.getSize(__sz);
+console.log('[3d-edit] OK 电动三轮车 S档 D=' + Math.max(__sz.x, __sz.y, __sz.z).toFixed(3) + 'm | 包围盒 ' +
+  __sz.x.toFixed(2) + '×' + __sz.y.toFixed(2) + '×' + __sz.z.toFixed(2));
+
+/* ================= 机位预设(6个, 含贴地位) ================= */
+const PRESETS = [
+  { n: 'hero',  p: [2.10, 1.28, 2.20] },   /* 主视 */
+  { n: 'side',  p: [3.05, 1.05, 0.25] },   /* 正侧(型录用) */
+  { n: 'tail',  p: [-2.55, 1.35, 1.45] },  /* 车尾 */
+  { n: 'top',   p: [0.45, 3.30, 1.05] },   /* 俯视 */
+  { n: 'ground',p: [1.35, 0.14, 1.15] },   /* 贴地位 */
+  { n: 'head',  p: [1.72, 0.92, 0.72] }    /* 车头特写 */
+];
+const TARGET = new THREE.Vector3(-0.1, 0.6, 0);
+function gotoPreset(i) {
+  const p = PRESETS[i]; if (!p) return;
+  const P0 = camera.position.clone(), T0 = controls.target.clone();
+  const P1 = new THREE.Vector3(...p.p);
+  const t0 = performance.now();
+  (function anim() {
+    const k = Math.min(1, (performance.now() - t0) / 700);
+    const e = k < 0.5 ? 2*k*k : 1 - Math.pow(-2*k+2, 2)/2;
+    camera.position.lerpVectors(P0, P1, e);
+    controls.target.lerpVectors(T0, TARGET, e);
+    if (k < 1) requestAnimationFrame(anim);
+  })();
+}
+addEventListener('keydown', e => {
+  const pk = { 'Digit6': 0, 'Digit7': 1, 'Digit8': 2, 'Digit9': 3, 'Digit0': 4 }[e.code];
+  if (pk !== undefined) gotoPreset(pk);
+});
+
+/* ================= CITY 契约(snap/shot/stats/saveGlb/execute) ================= */
+window.CITY = {
+  snap: () => composer.render(),
+  shot: (w = 1280, h = 800) => {
+    renderer.setSize(w, h, false); composer.setSize(w, h); camera.aspect = w/h; camera.updateProjectionMatrix();
+    composer.render();
+    return renderer.domElement.toDataURL('image/png');
+  },
+  stats: () => ({ seed: SEED, type: MANIFEST.sceneType, unit: 'm',
+                  bbox: __sz.x.toFixed(2) + '×' + __sz.y.toFixed(2) + '×' + __sz.z.toFixed(2) }),
+  saveGlb: () => {
+    import('three/addons/exporters/GLTFExporter.js').then(({ GLTFExporter }) => {
+      new GLTFExporter().parse(TRI, buf => {
+        fetch('http://127.0.0.1:8941/', { method: 'POST', headers: { 'x-name': 'tricycle.glb', 'x-kind': 'raw' }, body: buf });
+      }, e => console.error(e), { binary: true });
+    });
+  },
+  lights: { spotA: spotA, spotB: spotB, hemi: hemi, amb: ambIndoor }, execute: (cmd, arg) => { try { return window.CITY[cmd](arg); } catch (e) { return String(e); } }
+};
+addEventListener('keydown', e => {
+  if (e.code === 'KeyG') window.CITY.saveGlb();
+  if (e.code === 'KeyM') console.log('[3d-edit] 测量: 1单位=1米 | 车长' + (MANIFEST.bed.len + MANIFEST.body.len + 0.2).toFixed(2) + 'm | 轮径' + (MANIFEST.wheel.r*2).toFixed(2) + 'm');
+});
+addEventListener('resize', () => {
+  camera.aspect = innerWidth/innerHeight; camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight); composer.setSize(innerWidth, innerHeight);
+});
+console.log('[3d-edit] OK 电动三轮车 S档 室内场景就绪');
+</script>
+</body>
+</html>
