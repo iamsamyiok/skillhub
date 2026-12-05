@@ -120,7 +120,15 @@ fs.writeFileSync(path.join(OUT, 'AGENTS.md'), [
 fs.writeFileSync(path.join(OUT, 'skills.json'), JSON.stringify({ total: agentItems.length, categories, site: base || '.', skills: agentItems }, null, 2));
 
 /* robots */
-fs.writeFileSync(path.join(OUT, 'robots.txt'), 'User-agent: *\nAllow: /\n# Machine-readable skill index: /llms.txt /skills.json /skills.txt /AGENTS.md\n');
+fs.writeFileSync(path.join(OUT, 'robots.txt'), 'User-agent: *\nAllow: /\n# Machine-readable skill index: /llms.txt /skills.json /skills.txt /AGENTS.md\nSitemap: https://iamsamyiok.github.io/skillhub/sitemap.xml\n');
+
+/* GEO: sitemap.xml */
+{
+  const urls = [base + '/', base + '/ai.html', base + '/apis.html', base + '/llms.txt', base + '/skills.json', base + '/AGENTS.md', base + '/robots.txt'];
+  const sm = '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' +
+    urls.map((u) => '  <url><loc>' + u + '</loc><lastmod>2026-12-05</lastmod></url>').join('\n') + '\n</urlset>\n';
+  fs.writeFileSync(path.join(OUT, 'sitemap.xml'), sm);
+}
 /* 静态站说明 */
 fs.writeFileSync(path.join(OUT, 'README-static.md'), '# 本目录为 GitHub Pages 静态站点\n由 `node export-static.js` 生成，勿手工编辑。数据来源：仓库根 `skills/` 与 `data/meta.json`。\n');
 
@@ -175,6 +183,16 @@ for (const id of allApiIds()) {
     lines.push('');
   }
   if (REPO_URL) lines.push('## Source', '', `- 仓库（自托管 node server.js）: ${REPO_URL}`, '');
+  /* GEO: FAQ 段(与页面 FAQPage JSON-LD 内容一致) */
+  lines.push('## FAQ', '');
+  const faqs = [
+    ['SkillHub 是什么?', '面向人类与 AI Agent 的技能下载站,聚合 SKILL.md 技能、MCP server 与免费 API 配置,免费无需注册。'],
+    ['怎么安装技能?', '复制 ' + base + '/downloads/{id}.zip 解压到 Agent 技能目录(如 ~/.claude/skills/),重启会话即可。'],
+    ['AI Agent 怎么自动发现内容?', '索引本文件或 ' + base + '/skills.json / AGENTS.md 获得全量清单与下载地址。'],
+    ['和去 GitHub 找技能的区别?', '统一 SKILL.md 规范+分类检索+一键打包,一条 URL 拿到说明书/脚本包/MCP 配置。'],
+  ];
+  for (const [q, a] of faqs) lines.push('### ' + q + '\n' + a + '\n');
+  lines.push('Updated: 2026-12-05', '');
   fs.writeFileSync(path.join(OUT, 'llms.txt'), lines.join('\n'));
 }
 
