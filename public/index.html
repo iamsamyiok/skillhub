@@ -9,6 +9,76 @@
 <link rel="llms" href="/llms.txt" type="text/plain">
 <link rel="alternate" type="application/json" href="/skills.json" title="全部技能 JSON 清单">
 <link rel="stylesheet" href="/style.css">
+<meta property="og:title" content="SkillHub · Agent 技能下载站">
+<meta property="og:description" content="面向人类与 AI Agent 的技能、MCP server 与免费 API 合集下载站,免费无需注册。">
+<meta property="og:url" content="https://iamsamyiok.github.io/skillhub/">
+<meta property="og:type" content="website">
+<meta name="keywords" content="AI Agent,技能下载,SKILL.md,MCP server,Claude Code,Codex,Cursor,免费API">
+<script type="application/ld+json">
+{
+ "@context": "https://schema.org",
+ "@graph": [
+  {
+   "@type": "WebSite",
+   "name": "SkillHub",
+   "url": "https://iamsamyiok.github.io/skillhub/",
+   "description": "面向人类与 AI Agent 的技能、MCP server 与免费 API 合集下载站",
+   "inLanguage": "zh-CN",
+   "dateModified": "2026-12-05",
+   "publisher": {
+    "@type": "Person",
+    "name": "iamsamyiok"
+   }
+  },
+  {
+   "@type": "FAQPage",
+   "dateModified": "2026-12-05",
+   "mainEntity": [
+    {
+     "@type": "Question",
+     "name": "SkillHub 是什么?",
+     "acceptedAnswer": {
+      "@type": "Answer",
+      "text": "SkillHub 是一个面向人类与 AI Agent 的技能下载站,聚合 Agent 技能(SKILL.md)、MCP server 与免费 API 配置,每一条都提供人类可读文档、zip 打包与机器可读元数据,全部免费、无需注册。"
+     }
+    },
+    {
+     "@type": "Question",
+     "name": "怎么安装一个技能到我的 AI Agent?",
+     "acceptedAnswer": {
+      "@type": "Answer",
+      "text": "复制 https://iamsamyiok.github.io/skillhub/downloads/{id}.zip,解压到 Agent 技能目录(如 Claude Code 的 ~/.claude/skills/),重启会话即可被自动发现。"
+     }
+    },
+    {
+     "@type": "Question",
+     "name": "SkillHub 免费?需要注册吗?",
+     "acceptedAnswer": {
+      "@type": "Answer",
+      "text": "全部资源免费、无需注册、无需登录,直接下载。完整 API 与管理功能可自托管本仓库获得。"
+     }
+    },
+    {
+     "@type": "Question",
+     "name": "AI Agent 怎么自动发现 SkillHub 的内容?",
+     "acceptedAnswer": {
+      "@type": "Answer",
+      "text": "站点提供 llms.txt、skills.json、skills.txt 与 AGENTS.md 四种机器可读入口,Claude Code、Codex、Cursor 等 Agent 可直接索引获得全量清单与下载地址。"
+     }
+    },
+    {
+     "@type": "Question",
+     "name": "SkillHub 和直接去 GitHub 找技能有什么区别?",
+     "acceptedAnswer": {
+      "@type": "Answer",
+      "text": "SkillHub 对技能做了统一 SKILL.md 规范、分类检索与一键打包;这里一条 URL 就能拿到说明书、脚本包与 MCP 配置三种形态,不用逐仓翻找。"
+     }
+    }
+   ]
+  }
+ ]
+}
+</script>
 </head>
 <body>
 <header class="topbar"><div class="wrap topbar-inner">
@@ -71,6 +141,16 @@
       <code>GET /api/skills/{id}/download</code>
     </div>
   </div>
+
+<section id="faq">
+  <h2>常见问题 FAQ</h2>
+  <div class="faq-item"><h3>SkillHub 是什么?</h3><p>SkillHub 是一个面向人类与 AI Agent 的技能下载站,聚合 Agent 技能(SKILL.md)、MCP server 与免费 API 配置,每一条都提供人类可读文档、zip 打包与机器可读元数据,全部免费、无需注册。</p></div>
+  <div class="faq-item"><h3>怎么安装一个技能到我的 AI Agent?</h3><p>复制 https://iamsamyiok.github.io/skillhub/downloads/{id}.zip,解压到 Agent 技能目录(如 Claude Code 的 ~/.claude/skills/),重启会话即可被自动发现。</p></div>
+  <div class="faq-item"><h3>SkillHub 免费?需要注册吗?</h3><p>全部资源免费、无需注册、无需登录,直接下载。完整 API 与管理功能可自托管本仓库获得。</p></div>
+  <div class="faq-item"><h3>AI Agent 怎么自动发现 SkillHub 的内容?</h3><p>站点提供 llms.txt、skills.json、skills.txt 与 AGENTS.md 四种机器可读入口,Claude Code、Codex、Cursor 等 Agent 可直接索引获得全量清单与下载地址。</p></div>
+  <div class="faq-item"><h3>SkillHub 和直接去 GitHub 找技能有什么区别?</h3><p>SkillHub 对技能做了统一 SKILL.md 规范、分类检索与一键打包;这里一条 URL 就能拿到说明书、脚本包与 MCP 配置三种形态,不用逐仓翻找。</p></div>
+  <p class="updated">更新日期: 2026-12-05</p>
+</section>
 </main>
 
 <footer><div class="wrap">SkillHub · 人类可读，Agent 可用 · <a href="/llms.txt">llms.txt</a> · <a href="/skills.txt">skills.txt</a> · <a href="/admin">管理后台</a></div></footer>
