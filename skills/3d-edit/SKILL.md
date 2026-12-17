@@ -1,12 +1,14 @@
 ---
 name: 3d-edit
-version: 1.4.0
-category: 前端开发
-tags: [3D, Three.js, 程序化生成, 场景生成, 局部编辑, 参数化, 人工编辑, 数字孪生, WebGL, 资产库, SimReady]
 description: 用单文件 HTML + Three.js 程序化生成可交互 3D 场景（城市/滨水/山地/数字孪生/游戏原型/单物体产品图），并对已有场景做确定性局部修改与可视化人工编辑。当用户要"画 3D 城市/场景/三维展示""做个可交互的 3D 网页""给个小盒子/设备/推车的 3D 图"，或"把塔改红""雾再浓点""楼密一点""改那个"，或"我想自己手动调""给我个能拖的界面"时使用。零美术资产（全代码生成），种子可复现，内置渲染自验证循环、MANIFEST/实体/锚点三级局部编辑层、零依赖人工编辑宿主页、GLB 导出与测量模式、SimReady 物体资产库（2,595 个 CC BY 4.0 真实感 GLB，日常物件先检索复用）。
-slug: 3d-edit
-displayName: 3D Edit — 3D 场景的生成与编辑
-summary: 单文件 HTML + Three.js 程序化生成可交互 3D 场景（城市/数字孪生/单物体产品图），对已有场景做确定性局部修改与人工可视化编辑；日常物件可检索复用 SimReady 资产库。
+license: MIT
+metadata:
+  version: 1.4.0
+  category: 前端开发
+  tags: [3D, Three.js, 程序化生成, 场景生成, 局部编辑, 参数化, 人工编辑, 数字孪生, WebGL, 资产库, SimReady]
+  displayName: 3D Edit — 3D 场景的生成与编辑
+  slug: 3d-edit
+  summary: 单文件 HTML + Three.js 程序化生成可交互 3D 场景（城市/数字孪生/单物体产品图），对已有场景做确定性局部修改与人工可视化编辑；日常物件可检索复用 SimReady 资产库。
 ---
 
 # 3D Edit — 3D 场景的生成与编辑（新建 / 改局部 / 手动调 三合一）
