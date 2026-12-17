@@ -1,0 +1,15 @@
+name: 3d-edit tests
+on:
+  push:
+    paths: ["skills/3d-edit/**"]
+  pull_request:
+    paths: ["skills/3d-edit/**"]
+jobs:
+  test:
+    runs-on: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "20" }
+      - name: run 3d-edit regression tests
+        run: node skills/3d-edit/test/run-tests.js

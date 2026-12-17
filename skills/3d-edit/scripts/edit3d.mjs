@@ -4,6 +4,7 @@
  *
  * 设计：写文件（离线、可脚本化）与看效果（浏览器 + CITY.shot）分离。
  *       本脚本只碰两处标记区：patches（编辑数据）和 kit（运行时，用 sync 维护）。
+ *       解析/校验纯函数在 scripts/lib/scene-core.mjs（v1.4.0 拆分）。
  *
  *   node edit3d.mjs check    <file>             结构体检：标记区/锚点唯一性/MANIFEST/kit 同步态
  *   node edit3d.mjs doctor                     技能环境自检：模板/kit 同步/编辑器/配方 在位性（JSON）
@@ -15,30 +16,30 @@
  *   node edit3d.mjs apply    <file> --json '[{"op":"param","path":"fog","value":0.002}]'
  *   node edit3d.mjs apply    <file> --json '[{"op":"add","id":"prop-1-box","kind":"box","props":{...}}]'
  *                            op 支持 param/entity/preset/add/remove；add.kind ∈ box/cyl/cone/sphere/torus/plane
- *                            remove 只能删 op:add 加出来的物件（原生几何走 visible=false 或锚点手术）
- *   node edit3d.mjs undo     <file> [n]         丢弃最后 n 条 patch（默认 1）
+ *   node edit3d.mjs undo     <file> [n]         丢弃最后 n 条 patch（默认 1；n 必须为正整数）
  *   node edit3d.mjs clear    <file>             清空 patches（回出厂状态）
  *   node edit3d.mjs upgrade  <file>             给 v1.0 老文件注入 patches+kit 区
  *   node edit3d.mjs sync     <file>             用技能内 editkit.js 覆盖 kit 区
  *   node edit3d.mjs editor   <file> [--install|--remove|--status]  人工编辑宿主页 editor.html 装卸（不碰场景文件）
- *   node edit3d.mjs serve    [dir|file] [--port 5173]  本地 http + 接收页内「保存」写回 patches 区
+ *   node edit3d.mjs serve    [dir|file] [--port 5173] [--token]  本地 http + 接收页内「保存」写回 patches 区
  *
  * 退出码：0 成功 / 2 参数或校验错误 / 3 文件结构不合规
  * ==========================================================================*/
 import { readFileSync, writeFileSync, existsSync, rmSync } from 'node:fs';
-import { resolve, extname, join } from 'node:path';
+import { resolve, extname, join, dirname, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createServer } from 'node:http';
+import { KIT_MARK_OPEN, KIT_MARK_CLOSE, P_OPEN, P_CLOSE,
+         region, setRegion, stripMarks, readPatches, patchesBlock,
+         manifest, configDefaults, entities, parseVal,
+         applyBatch } from './lib/scene-core.mjs';
 
-const KIT_MARK_OPEN = '//<<3d-edit:kit';
-const KIT_MARK_CLOSE = '//<</3d-edit:kit>>';
-const P_OPEN = '//<<3d-edit:patches>>';
-const P_CLOSE = '//<</3d-edit:patches>>';
-const here = decodeURIComponent(new URL('.', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'));
+const here = dirname(fileURLToPath(import.meta.url));
 
 const die = (msg, code = 2) => { console.error('✗ ' + msg); process.exit(code); };
 const ok = msg => console.log('✓ ' + msg);
 const J = v => JSON.stringify(v, null, 1);
-const stripMarks = (s, name) => s.split('\n').filter(l => !new RegExp('^\\s*\\/\\/<<\\/?3d-edit:(?:' + name + ')').test(l)).join('\n').trim();
+const kitSource = () => stripMarks(readFileSync(resolve(here, '../assets/editkit.js'), 'utf8'), 'kit');
 
 function read(file) {
   const p = resolve(file);
@@ -47,139 +48,24 @@ function read(file) {
   if (!/three/i.test(src)) die('看起来不是 three.js 场景 HTML: ' + file, 3);
   return { p, src };
 }
+/* P0-3 统一写闸：任何 patches 落盘都先备份 .bak */
+const writePatches = ({ p, src }, merged) => {
+  writeFileSync(p + '.bak', src, 'utf8');
+  writeFileSync(p, setRegion(src, P_OPEN, P_CLOSE, patchesBlock(merged)), 'utf8');
+  return p;
+};
 const write = ({ p, src }) => { writeFileSync(p, src, 'utf8'); return p; };
 
-/* ---------- 标记区读写 ---------- */
-function region(src, open, close) {
-  const a = src.indexOf(open), b = src.indexOf(close);
-  if (a < 0 || b < 0) return null;
-  return { start: a, end: b + close.length, body: src.slice(a + open.length, b) };
-}
-function setRegion(src, open, close, body) {
-  const r = region(src, open, close);
-  if (!r) return src;
-  /* 折叠历史遗留的叠层 close 标记（早期 sync 多写了一行），否则越sync越长 */
-  const re = new RegExp('^\\s*' + close.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\n?');
-  let tail = src.slice(r.end);
-  while (re.test(tail)) tail = tail.replace(re, '');
-  return src.slice(0, r.start) + open + '\n' + stripMarks(body, 'kit|ui|patches').trim() + '\n' + close + tail;
-}
-
-const kitSource = () => stripMarks(readFileSync(resolve(here, '../assets/editkit.js'), 'utf8'), 'kit');
-
-/* ---------- patches ---------- */
-function readPatches(src) {
-  const r = region(src, P_OPEN, P_CLOSE);
-  if (!r) return [];
-  const m = r.body.match(/window\.__3D_EDITS__\s*=\s*(\[[\s\S]*\])/);
-  if (!m) return [];
-  try { return Function('"use strict";return (' + m[1] + ')')(); }
-  catch (e) { die('patches 区不是合法 JS 数组: ' + e.message, 3); }
-}
-const patchesBlock = arr =>
-  `window.__3D_EDITS__ = ${arr.length ? '[\n' + arr.map(p => ' ' + JSON.stringify(p)).join(',\n') + '\n]' : '[]'};`;
-
-/* ---------- 场景侧清单（静态解析，不跑浏览器） ---------- */
-function manifest(src) {
-  const m = src.match(/const\s+MANIFEST\s*=\s*(\[[\s\S]*?\n\]);/);
-  if (!m) return [];
-  let arr;
-  try { arr = Function('"use strict";return (' + m[1] + ')')(); }
-  catch (e) { die('MANIFEST 解析失败（检查是否只用字面量）: ' + e.message, 3); }
-  return arr.map(d => ({ path: d.path, label: d.label, kind: d.kind || 'number',
-    effect: d.effect || 'rebuild', min: d.min, max: d.max, step: d.step,
-    unit: d.unit, aliases: d.aliases || [], desc: d.desc }));
-}
-const configDefaults = src => {
-  const m = src.match(/const\s+CONFIG\s*=\s*(\{[\s\S]*?\n\});/);
-  if (!m) return {};
-  try { return Function('"use strict";return (' + m[1].replace(/\/\/[^\n]*/g, '') + ')')(); }
-  catch { return {}; }
-};
-function entities(src, like) {
-  const out = [];
-  const re = /SCENE\.reg\(\s*(`[^`]*`|'[^']*'|"[^"]*")\s*,([\s\S]*?)\{([\s\S]*?)\}\s*\)/g;
-  let m;
-  while ((m = re.exec(src))) {
-    const id = m[1].replace(/[`'"]/g, '');
-    const meta = m[3] || '';
-    const label = (meta.match(/label:\s*(`[^`]*`|'[^']*')/) || [, ''])[1].replace(/[`']/g, '');
-    const group = (meta.match(/group:\s*'([^']*)'/) || [, ''])[1];
-    if (like && !(id.includes(like) || label.includes(like) || group.includes(like))) continue;
-    out.push({ id, label, group });
-  }
-  return out;
-}
-
-/* ---------- 值解析与校验 ---------- */
-function parseVal(s) {
-  if (/^-?\d+(\.\d+)?([eE][-+]?\d+)?$/.test(s)) return +s;
-  if (/^0x[0-9a-fA-F]{6}$/.test(s)) return s;         // 以字符串存，运行时 hex 解析，diff 友好
-  if (/^#[0-9a-fA-F]{6}$/.test(s)) return s;
-  if (s === 'true' || s === 'false') return s === 'true';
-  if (/^\[.*\]$/.test(s) || /^\{.*\}$/.test(s)) return JSON.parse(s);
-  return s;
-}
-function checkParam(p, man, cfg) {
-  const d = man.find(x => x.path === p.path);
-  if (!d) {
-    const near = man.filter(x => x.path.includes(p.path) || (x.aliases || []).some(a => p.path.includes(a))).map(x => x.path);
-    die(`未知参数 ${p.path}` + (near.length ? `；近似候选: ${near.slice(0, 6).join(', ')}` : `；先跑 find/manifest`));
-  }
-  const cur = p.path.split('.').reduce((a, k) => (a == null ? a : a[k]), cfg);
-  if (d.kind === 'number') {
-    if (typeof p.value !== 'number') die(`${p.path} 需要数字，得到 ${JSON.stringify(p.value)}`);
-    const lo = d.min ?? -Infinity, hi = d.max ?? Infinity;
-    if (p.value < lo || p.value > hi) die(`${p.path}=${p.value} 超出范围 [${lo}, ${hi}]`);
-  }
-  if (d.kind === 'color' && !/^(#[0-9a-fA-F]{6}|0x[0-9a-fA-F]{6}|\d+)$/.test(String(p.value)))
-    die(`${p.path} 需要颜色，如 #ffd9a0 / 0xffd9a0`);
-  return { ...d, current: cur };
-}
-
-/* ---------- 写回校验：只接受合法 op，只改 patches 区，落 .bak ---------- */
-const XF_PROPS = new Set(['visible', 'translate', 'scale', 'rotateY', 'rotate']);
-const MF_PROPS = new Set(['color', 'emissive', 'emissiveIntensity', 'opacity', 'roughness', 'metalness', 'intensity']);
-const KINDS = new Set(['box', 'cyl', 'cone', 'sphere', 'torus', 'plane']);   // 与 kit 的 KIND_GEO 对齐
-function validOps(arr, man) {
-  if (!Array.isArray(arr)) return '不是数组';
-  for (const x of arr) {
-    if (!x || typeof x !== 'object') return '元素不是对象';
-    if (x.op === 'param') { if (!man.some(d => d.path === x.path)) return '未知参数 path: ' + x.path; }
-    else if (x.op === 'entity') { if (!XF_PROPS.has(x.prop) && !MF_PROPS.has(x.prop)) return '未知实体属性: ' + x.prop;
-      if (!x.id) return 'entity 缺 id'; }
-    else if (x.op === 'preset') { /* 机位号，不入历史，允许 */ }
-    else if (x.op === 'add') { if (!/^[\w.\-]+$/.test(String(x.id || ''))) return 'add 缺 id 或含非法字符';
-      if (!KINDS.has(x.kind)) return 'add 不支持的 kind: ' + x.kind + '（可用 ' + [...KINDS].join('/') + '）'; }
-    else if (x.op === 'remove') { if (!x.id) return 'remove 缺 id'; }
-    else return '未知 op: ' + x.op;
-  }
-  return null;
-}
-function writeBack(root, name, arr) {
-  const target = resolve(root, name);
-  if (!target.startsWith(resolve(root))) return { error: '路径越界' };
-  if (!existsSync(target)) return { error: '文件不存在: ' + name };
-  const src = readFileSync(target, 'utf8');
-  if (!region(src, P_OPEN, P_CLOSE)) return { error: name + ' 没有 patches 区（先跑 upgrade）' };
-  const err = validOps(arr, manifest(src));
-  if (err) return { error: 'patch 校验不过: ' + err };
-  writeFileSync(target + '.bak', src, 'utf8');
-  const out = setRegion(src, P_OPEN, P_CLOSE, patchesBlock(arr));
-  writeFileSync(target, out, 'utf8');
-  return { ok: true, count: arr.length, file: name, bak: name + '.bak' };
-}
-
-/* ---------- 命令 ---------- */
 function main() {
 const [cmd, ...rest] = process.argv.slice(2);
 const file = rest[0];
 const flags = rest.slice(1);
 const flag = name => { const i = flags.indexOf('--' + name); return i < 0 ? null : flags[i + 1]; };
 const all = name => flags.reduce((a, f, i) => (f === '--' + name ? [...a, flags[i + 1]] : a), []);
+const hasFlag = name => flags.includes('--' + name);
 
 if (!cmd || cmd === '--help' || cmd === '-h') {
-  console.log(readFileSync(new URL(import.meta.url), 'utf8').split('=*=/')[0].replace(/^[\s\S]*?\/\*/, '').replace(/\*\/$/, ''));
+  console.log(readFileSync(fileURLToPath(import.meta.url), 'utf8').split('=*=/')[0].replace(/^[\s\S]*?\/\*/, '').replace(/\*\/$/, ''));
   process.exit(0);
 }
 
@@ -190,7 +76,7 @@ if (cmd === 'doctor') {
   const kr = region(tpl, KIT_MARK_OPEN, KIT_MARK_CLOSE);
   const anchors = [...tpl.matchAll(/\/\*@([a-z0-9][a-z0-9-]*)@\*\//g)].map(m => m[1]);
   const r = {
-    skill: '3d-edit', tool: 'edit3d v1.1', node: process.version, platform: process.platform,
+    skill: '3d-edit', version: '1.4.0', tool: 'edit3d v1.4', node: process.version, platform: process.platform,
     template: tpl ? 'OK' : 'MISSING',
     kitSync: kr ? (kr.body.trim() === stripMarks(kit, 'kit').trim() ? 'OK' : 'DRIFT（跑 sync 修复）') : 'MISSING',
     manifestParams: tpl ? manifest(tpl).length : 0,
@@ -209,49 +95,77 @@ if (cmd === 'doctor') {
 if (cmd === 'serve') {
   let root = resolve(file || '.');
   const entry = existsSync(root) && /\.[a-z0-9]{2,5}$/i.test(root) ? root.split(/[\\/]/).pop() : '';
-  if (entry) root = root.slice(0, root.length - entry.length).replace(/[\\/]$/, '') || '.';   // 传的是文件 → 起其所在目录，避免全 404
+  if (entry) root = dirname(root) || '.';
   const port = +(flag('port') || 5173);
+  const token = hasFlag('token') ? Math.random().toString(36).slice(2, 10) : null;
   const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
     '.png': 'image/png', '.jpg': 'image/jpeg', '.json': 'application/json', '.css': 'text/css' };
+  const MAX_BODY = 2 * 1024 * 1024;   // 2MB：patches 数组远用不到，超出即拒（P0-4 体积限制）
   createServer((req, res) => {
-    const url = new URL(req.url, 'http://localhost');
-    const u = decodeURIComponent(url.pathname);
-    res.setHeader('access-control-allow-origin', '*');
-    /* 人工编辑器「保存」的落点：只写 patches 区，先备份 .bak，非法 op 直接拒 */
+    let u;
+    try { u = decodeURIComponent(new URL(req.url, 'http://localhost').pathname); }
+    catch { res.writeHead(400); return res.end('{"error":"bad url"}'); }
+    /* P0-4：编辑器与场景同源加载，无需跨域 → 不再回 CORS 头；带 Origin 的跨源 POST 直接拒 */
+    const origin = req.headers['origin'];
+    if (origin && !origin.startsWith('http://localhost') && !origin.startsWith('http://127.0.0.1')) {
+      res.writeHead(403); return res.end('{"error":"cross-origin refused"}');
+    }
+    /* 人工编辑器「保存」的落点：只写 patches 区，先备份 .bak，统一走 applyBatch 校验闸 */
     if (req.method === 'POST' && u === '/__save') {
-      let body = '';
-      req.on('data', c => (body += c)).on('end', () => {
+      if (token) {
+        const t = req.headers['x-token'] || new URL(req.url, 'http://localhost').searchParams.get('token') || '';
+        if (t !== token) { res.writeHead(403); return res.end('{"error":"token 不匹配"}'); }
+      }
+      let body = '', over = false;
+      req.on('data', c => { body += c; if (body.length > MAX_BODY) { over = true; req.destroy(); } });
+      req.on('error', () => {});
+      req.on('end', () => {
+        if (over) return;
         res.setHeader('content-type', 'application/json');
         let arr;
-        try { arr = JSON.parse(body); } catch (e) { res.writeHead(400); return res.end('{"error":"body 不是 JSON"}'); }
-        const name = (flag('file') || url.searchParams.get('file')
-          || decodeURIComponent(req.headers['x-file'] || '') || entry || 'index.html')
+        try { arr = JSON.parse(body); } catch { res.writeHead(400); return res.end('{"error":"body 不是 JSON"}'); }
+        /* P0-4：文件名白名单 + 根目录真实路径校验（分隔符感知，堵 rootX 前缀兄弟目录） */
+        const name = (flag('file') || new URL(req.url, 'http://localhost').searchParams.get('file')
+          || req.headers['x-file'] || entry || 'index.html')
           .split(/[\\/]/).pop().replace(/[^\w.\-]/g, '');
         if (!/^[\w.\-]+\.html?$/i.test(name)) { res.writeHead(400); return res.end('{"error":"文件名不合法: ' + name + '"}'); }
-        const r = writeBack(root, name, arr);
-        res.writeHead(r.ok ? 200 : 400);
-        console.log((r.ok ? '✓ 写回 ' : '✗ 拒绝 ') + name + ' ' + (r.count || 0) + ' 条' + (r.error ? ' → ' + r.error : ''));
-        res.end(JSON.stringify(r));
+        const target = resolve(root, name);
+        if (target !== root && !target.startsWith(root + (root.endsWith('\\') || root.endsWith('/') ? '' : /[\\/]/.test(root.slice(-1)) ? '' : require('node:path').sep))) {
+          res.writeHead(400); return res.end('{"error":"路径越界"}');
+        }
+        if (!existsSync(target)) { res.writeHead(400); return res.end('{"error":"文件不存在: ' + name + '"}'); }
+        const src = readFileSync(target, 'utf8');
+        if (!region(src, P_OPEN, P_CLOSE)) { res.writeHead(400); return res.end('{"error":"' + name + ' 没有 patches 区（先跑 upgrade）"}'); }
+        const r = applyBatch(readPatches(src), arr, manifest(src), configDefaults(src), entities(src).map(e => e.id));
+        if (!r.ok) { res.writeHead(400); console.log('✗ 拒绝 ' + name + ' → ' + r.error); return res.end(JSON.stringify({ error: r.error })); }
+        writeFileSync(target + '.bak', src, 'utf8');
+        writeFileSync(target, setRegion(src, P_OPEN, P_CLOSE, patchesBlock(r.merged)), 'utf8');
+        res.writeHead(200);
+        console.log('✓ 写回 ' + name + ' ' + r.merged.length + ' 条（.bak 已留）');
+        res.end(JSON.stringify({ ok: true, count: r.merged.length, file: name, bak: name + '.bak' }));
       });
       return;
     }
     let f = join(root, u === '/' ? (entry || 'index.html') : u);
-    if (!existsSync(f) || !f.startsWith(root)) { res.writeHead(404); return res.end('404'); }
-    if (!/\.[a-z0-9]+$/i.test(f)) f = join(f, 'index.html');
+    const rp = resolve(f);
+    if (!existsSync(rp) || (rp !== root && !rp.startsWith(root + (root.endsWith('\\') || root.endsWith('/') ? '' : /[\\/]/.test(root.slice(-1)) ? '' : require('node:path').sep)))) { res.writeHead(404); return res.end('404'); }
+    if (!/\.[a-z0-9]+$/i.test(rp)) f = join(rp, 'index.html');
+    else f = rp;
+    const body = readFileSync(f);
     res.writeHead(200, { 'content-type': MIME[extname(f)] || 'application/octet-stream' });
-    readFileSync(f).length && res.end(readFileSync(f));
-  }).listen(port, '127.0.0.1', () => console.log(`serving ${root} → http://localhost:${port}/${entry}
-   人工编辑器：node edit3d.mjs editor <scene.html> --install 后开 http://localhost:${port}/editor.html?src=${entry || 'index.html'}`));
+    res.end(body);
+  }).listen(port, '127.0.0.1', () => console.log(`serving ${root} → http://localhost:${port}/${entry}${token ? ' (token: ' + token + ')' : ''}
+   人工编辑器：node edit3d.mjs editor <scene.html> --install 后开 http://localhost:${port}/editor.html?src=${entry || 'index.html'}${token ? '&token=' + token : ''}`));
   return;
 }
 
 if (cmd === 'editor') {
   const { p, src } = read(file);
-  const dir = p.slice(0, p.length - p.split(/[\\/]/).pop().length).replace(/[\\/]$/, '');
+  const dir = dirname(p);
   const host = join(dir, 'editor.html');
   const name = p.split(/[\\/]/).pop();
   const ours = t => /3d-edit host v1/.test(t);
-  const want = flags.includes('--remove') ? 'remove' : flags.includes('--status') ? 'status' : 'install';
+  const want = hasFlag('remove') ? 'remove' : hasFlag('status') ? 'status' : 'install';
   if (want === 'status') {
     if (!existsSync(host)) { console.log('! 未安装（跑 editor <file> --install）'); process.exit(1); }
     const oursOk = ours(readFileSync(host, 'utf8'));
@@ -301,7 +215,8 @@ if (cmd === 'entities') {
 }
 
 if (cmd === 'list') {
-  const ps = readPatches(src);
+  let ps;
+  try { ps = readPatches(src); } catch (e) { die(e.message, 3); }
   console.log(ps.length ? ps.map((x, i) => `${String(i + 1).padStart(3)}  ${J(x).replace(/\n\s*/g, ' ')}`).join('\n') + `\n\n共 ${ps.length} 条` : '（无编辑，出厂状态）');
   return;
 }
@@ -320,13 +235,16 @@ if (cmd === 'check') {
   say(/kit:\s*'v1\.3'/.test(src), 'kit 版本 v1.3（人工编辑器依赖）', '低于 v1.3 时 editor.html 会拒绝装载');
   say(/three:\s*\{[^}]*\bcontrols\b/.test(src), 'SCENE.three 契约含 controls',
     /three:\s*\{[^}]*\bcontrols\b/.test(src) ? '' : '缺则拖 gizmo 会同时转相机');
-  const invalid = validOps(readPatches(src), manifest(src));
+  let patches;
+  try { patches = readPatches(src); say(true, 'patches 可解析 ' + patches.length + ' 条'); }
+  catch (e) { patches = []; say(false, 'patches 解析', e.message); }
+  const man = manifest(src);
+  const invalid = applyBatch([], patches, man, configDefaults(src)).ok ? null : '存在非法 op';
   say(!invalid, 'patches 全部是合法 op', invalid || '');
   say(/window\.SCENE\s*=/.test(src), 'SCENE 契约在位');
   say(/const\s+CONFIG\s*=/.test(src), 'CONFIG 在位');
-  const man = manifest(src);
   say(man.length > 0, 'MANIFEST 解析成功', man.length + ' 参数');
-  const dupMan = man.map(d => d.path).filter((p, i, a) => a.indexOf(p) !== i);
+  const dupMan = man.map(d => d.path).filter((p2, i, a) => a.indexOf(p2) !== i);
   say(!dupMan.length, 'MANIFEST path 唯一', dupMan.join(', '));
   const ids = entities(src).map(e => e.id);
   const dupId = ids.filter((x, i, a) => a.indexOf(x) !== i);
@@ -335,10 +253,8 @@ if (cmd === 'check') {
   const dupA = anchors.filter((x, i, a) => a.indexOf(x) !== i);
   say(anchors.length > 0, '规则锚点', anchors.length + ' 个' + (anchors.length ? ': ' + anchors.join(', ') : ''));
   say(!dupA.length, '锚点名唯一', '重复: ' + dupA.join(', '));
-  const ps2 = readPatches(src);
-  console.log('✓ patches 可解析 ' + ps2.length + ' 条');
   say(/\[(3d-creat|3d-edit)\] OK/.test(src), '自检锚点日志在位（[3d-edit] OK，旧产物 [3d-creat] OK 亦可）');
-  const host = join(p.slice(0, p.length - p.split(/[\\/]/).pop().length).replace(/[\\/]$/, ''), 'editor.html');
+  const host = join(dirname(p), 'editor.html');
   console.log(existsSync(host) ? '✓ 人工编辑宿主页在位 ' + host
     : '! 未装人工编辑器（node edit3d.mjs editor ' + p.split(/[\\/]/).pop() + ' --install）');
   console.log(issues.length ? '✗ 体检不过 ' + issues.length + ' 项: ' + issues.join(' / ') : '✓ 全绿');
@@ -358,7 +274,8 @@ if (cmd === 'apply') {
   if (region(src, P_OPEN, P_CLOSE) === null && !src.includes(P_OPEN))
     die('没有 patches 区，先跑 upgrade', 3);
   const man = manifest(src), cfg = configDefaults(src);
-  const ps = readPatches(src);
+  let ps;
+  try { ps = readPatches(src); } catch (e) { die(e.message, 3); }
   const batch = [];
   for (const s of all('set')) {
     const i = s.indexOf('='); if (i < 0) die(`--set 需要 path=value，得到 ${s}`);
@@ -370,65 +287,50 @@ if (cmd === 'apply') {
     batch.push({ op: 'entity', id: s.slice(0, i).trim(), prop: s.slice(i + 1, j).trim(), value: parseVal(s.slice(j + 1).trim()) });
   }
   for (const v of all('preset')) batch.push({ op: 'preset', value: parseVal(v) });
-  for (const j of all('json')) batch.push(...JSON.parse(j));
+  for (const j of all('json')) {
+    try { batch.push(...JSON.parse(j)); }
+    catch (e) { die('--json 不是合法 JSON: ' + e.message); }
+  }
   if (!batch.length) die('没有要应用的编辑：给 --set / --entity / --preset / --json');
 
-  const XF = XF_PROPS, MF = MF_PROPS;
-  const known = entities(src).map(e => e.id);
-  const bad = validOps(batch, man);
-  if (bad) die(bad);
-  for (const x of batch) {
-    if (x.op === 'param') { const d = checkParam(x, man, cfg); x.note = x.note || d.label; }
-    if (x.op === 'entity') {
-      const dyn = known.some(k => k.includes('${'));
-      if (!known.includes(x.id)) {
-        if (!dyn) die(`未知实体 ${x.id}；先跑 entities --like 查 id`);
-        console.warn(`! 实体 id ${x.id} 是模板串（bld-i-j 这类），离线无法校验存在性——浏览器里若报"未知实体"，用 CITY.entities('building') 看实际 id`);
-      }
-    }
-    if (x.op === 'add') {
-      if (known.includes(x.id)) die(`add 的 id 与场景已有实体冲突: ${x.id}（换个 id，如 prop-1-${x.kind}）`);
-      const P = x.props || {};
-      for (const k of ['size', 'height', 'radius', 'depth']) if (P[k] != null && !isFinite(+P[k])) die(`add.props.${k} 需要数字`);
-      if (P.pos && (!Array.isArray(P.pos) || P.pos.length !== 3 || P.pos.some(n => !isFinite(+n))))
-        die('add.props.pos 需要 [x,y,z] 三个数字');
-    }
-    if (x.op === 'remove') {
-      const added = [...ps.filter(q => q.op === 'add'), ...batch.filter(q => q.op === 'add')].map(q => q.id);
-      if (!added.includes(x.id))
-        die(`remove 只能删 op:add 加出来的物件（当前可删: ${added.join(', ') || '无'}）。原生几何属生成规则层 → 用 entity visible=false 隐藏，或走 P3 锚点手术`);
-    }
-  }
+  /* P0-3：CLI 与编辑器保存共用 applyBatch 校验闸（param 范围/add 冲突/remove 时序一次过） */
+  const dyn = entities(src).some(e => e.id.includes('${'));
+  const known = dyn ? null : entities(src).map(e => e.id);
+  const r = applyBatch(ps, batch, man, cfg, known);
+  if (!r.ok) die(r.error);
   const note = flag('note');
   if (note) batch.forEach(x => { x.note = note; });
-  const merged = [...ps, ...batch];
-  write({ p, src: setRegion(src, P_OPEN, P_CLOSE, patchesBlock(merged)) });
-  ok(`${batch.length} 条已写入 ${p}（累计 ${merged.length}）`);
+  writePatches({ p, src }, r.merged);
+  ok(`${batch.length} 条已写入 ${p}（累计 ${r.merged.length}，.bak 已留）`);
   console.log(batch.map(x => '  · ' + J(x).replace(/\n\s*/g, ' ')).join('\n'));
   console.log('下一步：serve + 浏览器打开，看 CITY.editLog()/shot 复核；不满意用 undo');
   return;
 }
 
 if (cmd === 'undo') {
-  const n = +(flags[0] || 1);
-  const ps = readPatches(src);
+  /* P0-2：n 必须是正整数——v1.3 的 splice(-n) 在 n=0/NaN/负数时会从头部删光全部历史 */
+  const raw = flags[0] || '1';
+  const n = /^\d+$/.test(raw) ? parseInt(raw, 10) : NaN;
+  if (!Number.isInteger(n) || n < 1) die(`undo 次数必须是正整数，得到 ${raw}（0 会清空全部历史，明确拒绝）`);
+  let ps;
+  try { ps = readPatches(src); } catch (e) { die(e.message, 3); }
   if (!ps.length) return ok('已经是出厂状态，无需 undo');
-  const dropped = ps.splice(-n);
-  write({ p, src: setRegion(src, P_OPEN, P_CLOSE, patchesBlock(ps)) });
-  ok(`丢弃 ${dropped.length} 条: ${dropped.map(d => d.path || d.id || d.op).join(', ')}（剩余 ${ps.length}）`);
+  if (n > ps.length) console.warn(`! 请求丢弃 ${n} 条，历史只有 ${ps.length} 条——按可用的最大值执行（.bak 仍可整页回滚）`);
+  const dropped = ps.splice(-Math.min(n, ps.length));
+  writePatches({ p, src }, ps);
+  ok(`丢弃 ${dropped.length} 条: ${dropped.map(d => d.path || d.id || d.op).join(', ') || '(无)'}（剩余 ${ps.length}）`);
   return;
 }
 
 if (cmd === 'clear') {
-  write({ p, src: setRegion(src, P_OPEN, P_CLOSE, patchesBlock([])) });
-  ok('patches 已清空（回出厂状态）: ' + p);
+  writePatches({ p, src }, []);
+  ok('patches 已清空（回出厂状态，.bak 已留）: ' + p);
   return;
 }
 
 if (cmd === 'sync' || cmd === 'upgrade') {
   let out = src;
   const placeholder = '/*@3d-edit:kit@*/';
-  // 占位符/upgrade 注入必须自带标记行：kitSource() 是剥过标记的裸代码，直接塞进去会让 kit 区不可寻址（check 不过、后续 sync 找不到边界）
   const kitBlock = () => KIT_MARK_OPEN + '\n' + kitSource() + '\n' + KIT_MARK_CLOSE + '\n';
   if (out.includes(placeholder)) out = out.replace(placeholder, kitBlock());
   else if (region(out, KIT_MARK_OPEN, KIT_MARK_CLOSE)) out = setRegion(out, KIT_MARK_OPEN, KIT_MARK_CLOSE, kitSource());
@@ -461,4 +363,6 @@ if (cmd === 'sync' || cmd === 'upgrade') {
 
 die(`未知命令 ${cmd}（--help 看用法）`);
 }
-main();
+
+try { main(); }
+catch (e) { die(e.message || String(e), 3); }

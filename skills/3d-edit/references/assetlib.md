@@ -167,3 +167,43 @@ catalog 只登记 `glb/` 档（全精度、meshopt 压缩）。数据集另有 `
 ```
 
 截图/PNG 交付同样带上（图注或文件说明里）。程序化生成部分无此要求。
+
+
+## 快速上手与四坑速查（自 SKILL.md v1.3 迁入，v1.4 重构）
+
+### 第 1.6 步：日常物件先查库（assetlib，v1.3 新增）
+
+SimReady 资产库（`assetlib/`，2,595 个 CC BY 4.0 真实感 GLB）覆盖锅碗/工具/器械/家具/食品等日常物件。
+**S 档主体、数字孪生设备件、场景配菜（桌上的杯子/路边的灭火器）优先检索复用，手搓建模兜底**——
+真实感提升一个量级且省 token；查无（长尾物件）或需要参数化变体族时走程序化路线：
+
+```bash
+python3 assetlib/search.py 马克杯 -n 5 --json   # 中英文皆可；--url 附缩略图链接；--cat 按类别
+python3 assetlib/fetch.py kitchenware_mug_c01 --thumb   # 下载到 assetlib/cache/，断点跳过
+```
+
+加载三件套——库内 GLB 带 meshopt 压缩，**GLTFLoader 必须挂 MeshoptDecoder，否则直接报错**：
+
+```js
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
+const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
+loader.load('assetlib/cache/glb/kitchenware_mug_c01.glb', gltf => {
+  const obj = gltf.scene;
+  const b = new THREE.Box3().setFromObject(obj), s = new THREE.Vector3(); b.getSize(s);
+  obj.scale.setScalar(TARGET_M / s.y);           // 归一到实物米制（S 档 1 单位=1 米）
+  b.setFromObject(obj); obj.position.set(X, -b.min.y, Z);   // min.y 归零落地
+  SCENE.reg('prop_mug', obj);                    // 照常进实体表，后续 P2 可改
+});
+```
+
+单文件交付用 base64 内嵌（体积 +33%，单件可接受；外链/内嵌同码的双分支配方见手册）。选件看
+`triangles` 字段过性能预算（每件另按 2~4 个 draw call 计入）；交付页署名 NVIDIA SimReady (CC BY 4.0)。
+
+GLB 配菜场景的夜景打光与无头验证有四个实测坑（量级表与完整配方见手册「夜景打光与无头验证」节）：
+物理光单位下 PointLight 强度上探 4~6×（decay=2，1.5 级强度在真实 PBR 材质上近乎不可见）；
+点光源放进实心几何体（池体/灯箱）= 完全封死且无报错，发光容器一律开口壳；
+swiftshader + virtual-time-budget 下 rAF 早停于 GLB 异步加载完成前 → 截图里物件消失，
+兜底 = loadProps 完成后强制 `composer.render()` 一帧；`renderer.info` 统计以 `props loaded` 日志之后为准。
+
+完整手册（字段表/打光与无头验证/KTX2 档位/再生/署名）：`references/assetlib.md`。

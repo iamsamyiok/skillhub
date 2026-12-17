@@ -118,3 +118,50 @@ Agent 必须执行"写 → 跑 → 看 → 改"循环，禁止写完 HTML 直接
 - [ ] 停掉后台 `serve` 与 `capture.mjs`；中间截图从 `scratch/` 删净，只留工作区根目录的交付 PNG。
 - [ ] 本次若改了技能自身（references/scripts），把实证编号（截图名、命令输出）记进交付说明，供回溯。
 
+
+
+## 常见障碍速查（自 SKILL.md v1.3 迁入，v1.4 重构）
+
+## 常见障碍速查（详见 checklist 故障表）
+
+| 障碍 | 一招破解 |
+|---|---|
+| token 装不下大场景 | 写生成规则不写结果：几十 KB 代码 → 几十万栋楼 |
+| 万级物体掉帧 | InstancedMesh：1 次 draw call 画一整城 |
+| 缺素材/CORS/图裂 | Canvas 画贴图 + shader 画天空水面，全文件零外链素材 |
+| 真实感日常物件（杯/工具/器械）手搓费 token 还假 | assetlib 先查库（第 1.6 步）：search → fetch → GLTFLoader+MeshoptDecoder；查无再程序化 |
+| 灰绿盒子城(丑) | 夜景三板斧：冷暖对比 + FogExp2 + Bloom + ACES 色调映射 |
+| 穿模/悬空楼 | 实例几何 translate 到脚底 + 建筑先采样地形高 + 截图专查 |
+| 模型看不见结果瞎改 | 强制渲染反馈闭环：console 锚点日志 + 截图体检单 |
+| three.js API 版本漂移 | importmap 锁死已验证版本，模板默认 0.160.0 |
+| file:// 下 module 静默不执行 | 一律用本地 HTTP server 打开；成品离线则把 three 下到本地改相对 import |
+| agent 截预设机位全错位 | 后台标签页 **rAF 被暂停**：tween/lookAt/可见性同步全不执行。用 `CITY.snap(k)`（纯函数、瞬时、1-based 与键盘一致），状态同步写进 `CITY.syncState()` |
+| 斜视角才有摩尔纹/穿帮 | 近共面薄层（屏幕+玻璃+铭牌）z-fighting 只在非正对角度暴露：层间距 ≥0.01×场景尺度，且**每个预设机位×每个切换态都要截图目检**，不许只看默认机位 |
+| 宏大感缺失 | 必须有地标 + 至少 1 个低机位预设（尺度对比） |
+| 用户指着截图说"改那个"，不知道是哪栋楼 | `CITY.pick(nx,ny)` 归一化屏幕坐标 → 语义实体 id（见 edit-playbook"pick 定位流程"），再 entity patch |
+| 局部改动牵连别处（改河形机位 5 穿帮） | 对照对复核：改前 snap(1..6) 存图 → 改后同 seed 同机位逐对目检，无关差异即 undo/回滚 |
+| 编辑功能静默失效，只有 `[3d-edit] OK`（老产物 `[3d-creat] OK`）没有 `[3d-edit] kit v1.3 ready` | kit 区被手改坏/老文件无 kit：`edit3d.mjs check` 定位 → `sync`（或 `upgrade`）修复 |
+| 拖 gizmo 时相机跟着一起转 | 场景契约没给 controls：`SCENE.three` 必须含 `controls`（OrbitControls 实例），kit 拖动时锁、松手恢复；`check` 有专项体检 |
+| 用户自己加的物件"没出现" | 落点默认视线中心预填；若场景无 `SCENE.groundY` 且未点画面取落点，物件会埋在原地 (0,0,0) —— 用「选中」页拖 gizmo 抬起来 |
+| 撤销一步"什么都没发生" | 空改（改前==改后）已被 `noop` 拦掉不记账；若仍复现，看 `CITY.history()` 的 `label` 定位是哪一步 |
+| 内嵌 UI 让场景文件变胖 / 跨 document 材质 instanceof 失败 | UI 不进场景文件：`editor <file> --install` 装独立宿主页，TransformControls 由 kit 在场景自己的模块图里动态 import |
+| 新增地面要素（路/路灯/树）被楼埋、穿楼 | 先算**退线**：建筑半宽 ≤ cell/2 − 要素半宽 − 人行道；收窄楼体公式在前、布要素在后；布点用 `CITY.pick` 反查落点归属验证 |
+| CanvasTexture 贴图发白/过曝 | 必须 `t.colorSpace = THREE.SRGBColorSpace`（map/emissiveMap 皆然），否则按 linear 解释整体提亮（模板已修） |
+| 格状水面旁，摆放物"站在水里" | isRiver 只测格心，水面格向外还扩半格 → 落点判定用 isRiver 加 cell×0.8 水缘余量（nearRiver） |
+| drawCalls 恒为 1 | composer 多 pass 会把 renderer.info 重置成最后一个 pass：`info.autoReset=false` + 每帧 `info.reset()`（模板已修） |
+| 主循环每帧写 `mesh.visible`，实体显隐失效 | 该组实体注册**组对象**（`SCENE.reg('cars', L.cars)`）而非 lazy children 数组，组级显隐与逐帧可见性互不覆盖 |
+| 后台标签页拿不到截图（take_screenshot 报 VIEWPORT_UNAVAILABLE） | `scripts/capture.mjs`：页内 `CITY.shot()` 的 dataURL 用 fetch POST 到本地端口落盘 PNG，再 Read 目检——别只靠像素统计盲改（楼吞路灯就是靠目检发现的） |
+| `serve` 传了 html 文件 → 全站 404 无提示 | 新版 `edit3d.mjs serve` 已自动识别文件参数（起其所在目录并打印入口 URL）；旧版记得传目录 |
+| S 档照搬 L 档的相机/雾默认值 | 物体小如米粒 + 背景圆盘硬边。按第 1.5 步重推：机位距离 = 1.4~1.8× `D`（`D`=主体包围盒**最长边**，Box3 实测，勿用对角线）、`fog ≈ 0.9 / 地面盘半径` |
+| 正视干净、低机位看见"钢管从台实体里穿出来" | 外凸件（立管/支架/斜撑）根部必须落在主体投影**之外**或走板底受力层；预设表里强制留 1 个贴地机位专门抓这类穿模 |
+| `CITY.stats()` 抛 `is not a function` | `stats` 是 getter **属性**不是方法，写 `CITY.stats.parts`；同理 `CITY.describe()` 返回对象不是字符串 |
+| 面板显示"标注层关着"，画面里标注还在（或反之） | `effect:'hot'` 的 `apply` 直改对象会**绕过实体 props 记录**，`CITY.entProp` 读到过期值。开关"一整层"的参数改用 `effect:'rebuild'`（见 edit-playbook） |
+| 隐藏 group 实体永远关不掉 | `SCENE.reg()` 会按 DEFV 把 object/group 复位成 `visible:true`；注册时显式带 `props:{visible:!!CONFIG.xxx}` |
+| P3 改完尺寸公式，某个预设机位糊成微距/物体出画 | 机位表是按旧外形算的：改 `@*-rule@` 里任何尺寸后，重算 `@presets@` 并 1~6 全机位重拍 |
+| 自验证跑完，用户打开页面弹"有 N 条草稿待恢复" | agent 探针里的 `CITY.set()` 会写 localStorage 草稿。交付前 `Object.keys(localStorage).forEach(k=>localStorage.removeItem(k))` 并重载确认 console 无 `pendingRestore` 警告 |
+| 生成脚本做锚点区块手术，产物报 Unexpected end of input（报错行=`</script>` 行） | OLD 切片（锚点→下一地标）夹带的**函数收尾 `}`** 被 NEW 串漏带（如 `@presets@` 块的 `}` 在 `];` 之后、`refreshPresets();` 之前） | NEW 串必须原样带回切片内全部闭合结构；生成后立即过语法闸（见下一行） |
+| `node --check` 报 OK，浏览器却报语法错 | node 22 对 .js 的 ESM 自动检测不可靠，坏文件会静默通过 | 提取 `<script type="module">` 内容存成 **.mjs** 再 `node --check`，才是真实 ESM 校验 |
+| 沙箱没有浏览器（capture.mjs 也无宿主页可挂） | 无头环境缺渲染通道 | `apt-get install -y chromium fonts-noto-cjk`（Noto CJK 是 Canvas 中文贴图前提）→ 按 checklist「无浏览器环境」配方渲染截图 |
+| 无头截图拿不到 `[3d-edit] OK` 日志 | swiftshader 软渲染帧慢，默认 30 帧阈值在 --virtual-time-budget 内跑不满 | 生成侧把 logOK 阈值降到 3（足以证明主循环存活）或加大 budget；grep stderr 拿锚点日志与统计 |
+| 夜景楼体黑成一坨、只有窗亮 | r155+ 物理光照下 0.5 级强度真的弱，且可见立面正好背光 | 主光移到相机所在象限并上探强度（moon 1.6 + fill 0.9 实测有效）、立面材质加微 emissive 兜底；判据=主体区平均 luma（像素统计 27→40 达标） |
+| 执行环境无法目检图片（read 图像不可用） | 模型无视觉输入 | PIL 像素统计客观验证：分区 luma/近黑占比/暖冷像素计数 + 轮间趋势对比，叠锚点日志统计数；向用户如实说明"像素统计验证，非目检" |

@@ -1,4 +1,5 @@
 import json
+import sys
 import re
 from pathlib import Path
 
@@ -167,6 +168,7 @@ def main():
         rec = json.loads(line)
         man[rec["asset"]] = rec
 
+    records = []
     written = 0
     with OUT.open("w", encoding="utf-8") as fh:
         for asset in sorted(meta):
@@ -212,11 +214,42 @@ def main():
                 "license": m.get("license", "CC-BY-4.0"),
                 "source": "nvidia/simready-assets via codepawl/simready-glb",
             }
-            fh.write(json.dumps(record, ensure_ascii=False) + "\n")
+            records.append(record)
             written += 1
 
-    zh_count = sum(1 for line in OUT.open(encoding="utf-8") if json.loads(line)["zh"])
-    print(f"catalog: {written} assets -> {OUT}")
+    # v1.4 发布前校验（重复 id / 必填字段缺失 / 目标文件名冲突 / 行数核对），候选目录 → 原子替换
+    errors = []
+    ids = [r["id"] for r in records]
+    dup_ids = sorted({i for i in ids if ids.count(i) > 1})
+    if dup_ids:
+        errors.append(f"重复 id x{len(dup_ids)}: " + ", ".join(dup_ids[:5]))
+    targets = {}
+    for r in records:
+        for k in ("id", "name", "glb", "glb_url"):
+            if not r.get(k):
+                errors.append(f"{r['id']}: 缺必填字段 {k}")
+        base = r["glb"].split("/")[-1]
+        targets.setdefault(base, []).append(r["id"])
+    for base, owners in sorted(targets.items()):
+        if len(owners) > 1:
+            errors.append(f"目标文件名冲突 {base} <- {owners[:3]}")
+    cand = OUT.with_suffix(OUT.suffix + ".candidate")
+    with cand.open("w", encoding="utf-8") as fh:
+        for r in records:
+            fh.write(json.dumps(r, ensure_ascii=False) + "\n")
+    cand_lines = sum(1 for _ in cand.open(encoding="utf-8"))
+    if cand_lines != written:
+        errors.append(f"候选目录行数 {cand_lines} != 记录数 {written}")
+    if errors:
+        cand.unlink(missing_ok=True)
+        print("catalog 校验失败，未写盘:", file=sys.stderr)
+        for e in errors:
+            print("  -", e, file=sys.stderr)
+        sys.exit(1)
+    cand.replace(OUT)
+
+    zh_count = sum(1 for line in OUT.open(encoding="utf-8") if json.loads(line).get("zh"))
+    print(f"catalog: {written} assets -> {OUT}（校验通过: id 唯一 / 必填齐 / 无文件名冲突）")
     print(f"assets with zh aliases: {zh_count}/{written}")
 
 
