@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MinKnow · 知识对齐</title>
+<style>
+* { margin:0; padding:0; box-sizing:border-box; }
+body { font-family:'Segoe UI','Microsoft YaHei',sans-serif; background:#0d1117; color:#c9d1d9;
+       min-height:100vh; padding:0 0 180px 0; }
+.wrap { max-width:820px; margin:0 auto; padding:32px 24px; }
+h1 { color:#58a6ff; font-size:22px; margin-bottom:6px; letter-spacing:1px; }
+.sub { color:#8b949e; font-size:13px; margin-bottom:28px; }
+.tag-row { margin-bottom:20px; }
+.tag { display:inline-block; padding:3px 10px; border-radius:12px; font-size:12px;
+       margin-right:6px; border:1px solid; }
+.tag.concept { color:#79c0ff; border-color:#388bfd40; background:#122d42; }
+.tag.method { color:#7ee787; border-color:#2ea04340; background:#0f2c1e; }
+.tag.framework { color:#d2a8ff; border-color:#8957e540; background:#251a3d; }
+
+.kb-section { margin-bottom:28px; }
+.kb-section h2 { color:#e6edf3; font-size:16px; margin-bottom:12px; padding-bottom:6px;
+                 border-bottom:1px solid #21262d; }
+.kb-card { background:#161b22; border:1px solid #30363d; border-radius:8px; padding:16px;
+           margin-bottom:10px; cursor:pointer; transition:border-color .2s, background .2s;
+           user-select:text; position:relative; }
+.kb-card:hover { border-color:#58a6ff; background:#1c2128; }
+.kb-card.selected { border-color:#f0883e; background:#2d1f0f; }
+.kb-card h3 { color:#79c0ff; font-size:14px; margin-bottom:8px; }
+.kb-card p { font-size:14px; line-height:1.8; color:#b0bac4; }
+.kb-card .kb-badge { position:absolute; top:8px; right:10px; font-size:11px; color:#f0883e;
+                     display:none; }
+.kb-card.selected .kb-badge { display:block; }
+
+/* 批注标注 */
+.annotation-popup {
+  position:absolute; z-index:1000; background:#1c1e26; border:1px solid #f0883e;
+  border-radius:8px; padding:10px; box-shadow:0 4px 16px rgba(0,0,0,.5);
+  display:none; width:280px;
+}
+.annotation-popup textarea {
+  width:100%; height:60px; background:#0d1117; border:1px solid #30363d;
+  border-radius:4px; color:#c9d1d9; font-size:13px; padding:6px; resize:vertical;
+}
+.annotation-popup .btn-row { margin-top:6px; text-align:right; }
+.annotation-popup button {
+  padding:4px 12px; border:none; border-radius:4px; font-size:12px; cursor:pointer;
+  background:#238636; color:#fff;
+}
+.annotation-popup button.cancel { background:#30363d; margin-right:6px; }
+
+.annotation-badge {
+  display:inline-block; background:#f0883e; color:#0d1117; font-size:11px;
+  padding:1px 6px; border-radius:3px; margin-left:6px; cursor:pointer;
+}
+.annotation-badge::after { content:' 💬'; }
+
+/* 批注列表 */
+.ann-list { background:#161b22; border:1px solid #30363d; border-radius:8px;
+            padding:12px; margin-top:20px; }
+.ann-list h3 { color:#f0883e; font-size:13px; margin-bottom:8px; }
+.ann-item { padding:6px 0; border-bottom:1px solid #21262d; font-size:13px; }
+.ann-item:last-child { border-bottom:none; }
+.ann-item .sel { color:#79c0ff; font-size:12px; }
+.ann-item .note { color:#d2a8ff; }
+
+/* 底部交互栏 */
+.bottom-bar {
+  position:fixed; bottom:0; left:0; right:0; z-index:100;
+  background:#161b22; border-top:1px solid #30363d;
+  padding:16px 24px;
+}
+.bottom-inner { max-width:820px; margin:0 auto; }
+.bottom-inner label { color:#8b949e; font-size:12px; display:block; margin-bottom:6px; }
+.bottom-inner textarea {
+  width:100%; height:72px; background:#0d1117; border:1px solid #30363d;
+  border-radius:6px; color:#e6edf3; font-size:14px; padding:10px; resize:vertical;
+  font-family:inherit; line-height:1.6;
+}
+.bottom-inner textarea:focus { border-color:#58a6ff; outline:none; }
+.submit-row { margin-top:10px; display:flex; justify-content:space-between; align-items:center; }
+.submit-btn {
+  padding:10px 40px; font-size:16px; font-weight:600; letter-spacing:2px;
+  background:linear-gradient(135deg,#238636,#2ea043); color:#fff;
+  border:none; border-radius:8px; cursor:pointer;
+  transition:transform .15s, box-shadow .15s;
+}
+.submit-btn:hover { transform:translateY(-1px); box-shadow:0 4px 20px rgba(46,160,67,.4); }
+.submit-btn:disabled { opacity:.4; cursor:not-allowed; transform:none; }
+.status { color:#8b949e; font-size:12px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>{{TITLE}}</h1>
+  <div class="sub">MinKnow 知识对齐 · 选中文本添加批注 · 底部填写补充需求 · 提交后 Agent 开始执行</div>
+  <div class="tag-row">
+    <span class="tag concept">💡 核心概念</span>
+    <span class="tag method">⚙ 落地方法</span>
+    <span class="tag framework">🧠 思维框架</span>
+  </div>
+
+  <div id="kb-content">
+{{CONTENT}}
+  </div>
+
+  <div class="ann-list" id="ann-list" style="display:none">
+    <h3>📋 批注列表</h3>
+    <div id="ann-items"></div>
+  </div>
+</div>
+
+<div class="bottom-bar">
+  <div class="bottom-inner">
+    <label>💬 补充需求（你希望 Agent 特别注意或调整的地方）</label>
+    <textarea id="refined" placeholder="例：重点做第2部分的方法，技术栈用 Rust 而不是 Python，预算控制在半天内…"></textarea>
+    <div class="submit-row">
+      <span class="status" id="ann-count">已选 0 条批注</span>
+      <button class="submit-btn" id="submit-btn" onclick="doSubmit()">提交并执行</button>
+    </div>
+  </div>
+</div>
+
+<div class="annotation-popup" id="ann-popup">
+  <textarea id="ann-input" placeholder="输入批注内容…"></textarea>
+  <div class="btn-row">
+    <button class="cancel" onclick="hidePopup()">取消</button>
+    <button onclick="addAnnotation()">添加批注</button>
+  </div>
+</div>
+
+<script>
+// ── 文本选择 → 批注 ──
+let popupVisible = false;
+let selectedRange = null;
+let selectedText = '';
+
+document.addEventListener('mouseup', function(e) {
+  if (e.target.closest('.annotation-popup') || e.target.closest('.bottom-bar')) return;
+  const sel = window.getSelection();
+  const text = sel.toString().trim();
+  if (text.length < 2) { hidePopup(); return; }
+  const range = sel.getRangeAt(0);
+  if (!range.intersectsNode(document.getElementById('kb-content'))) { hidePopup(); return; }
+  selectedRange = range.cloneRange();
+  selectedText = text;
+  const rect = range.getBoundingClientRect();
+  const popup = document.getElementById('ann-popup');
+  popup.style.display = 'block';
+  popup.style.left = Math.min(rect.left, innerWidth - 300) + 'px';
+  popup.style.top = (rect.bottom + scrollY + 8) + 'px';
+  popupVisible = true;
+  document.getElementById('ann-input').focus();
+});
+
+function hidePopup() {
+  document.getElementById('ann-popup').style.display = 'none';
+  popupVisible = false;
+}
+
+let annotations = [];
+
+function addAnnotation() {
+  const note = document.getElementById('ann-input').value.trim();
+  if (!note || !selectedText) { hidePopup(); return; }
+  annotations.push({ selected_text: selectedText, annotation: note });
+  updateAnnList();
+  updateCount();
+  hidePopup();
+  document.getElementById('ann-input').value = '';
+  window.getSelection().removeAllRanges();
+}
+
+function updateAnnList() {
+  const div = document.getElementById('ann-items');
+  const list = document.getElementById('ann-list');
+  if (!annotations.length) { list.style.display = 'none'; return; }
+  list.style.display = 'block';
+  div.innerHTML = annotations.map((a, i) =>
+    `<div class="ann-item"><span class="sel">"${a.selected_text.slice(0,50)}…"</span><br>` +
+    `<span class="note">💬 ${a.annotation}</span> ` +
+    `<span style="float:right;cursor:pointer;color:#f85149" onclick="delAnn(${i})">✕</span></div>`
+  ).join('');
+}
+
+function delAnn(i) { annotations.splice(i, 1); updateAnnList(); updateCount(); }
+function updateCount() {
+  document.getElementById('ann-count').textContent = `已选 ${annotations.length} 条批注`;
+}
+
+// ── 提交 ──
+function doSubmit() {
+  const refined = document.getElementById('refined').value.trim();
+  if (!refined && !annotations.length) {
+    alert('请至少添加一条批注或填写补充需求');
+    return;
+  }
+  fetch('/__submit', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({
+      annotations: annotations,
+      refined_requirements: refined,
+      submitted_at: new Date().toISOString()
+    })
+  }).then(r => r.json()).then(d => {
+    if (d.ok) {
+      document.getElementById('submit-btn').textContent = '✓ 已提交';
+      document.getElementById('submit-btn').disabled = true;
+      document.getElementById('ann-count').textContent = '已提交，Agent 开始执行…';
+    }
+  });
+}
+
+// Escape popup on outside click
+document.addEventListener('click', function(e) {
+  if (popupVisible && !e.target.closest('.annotation-popup') &&
+      !e.target.closest('.kb-card') && window.getSelection().toString().trim().length < 2) {
+    hidePopup();
+  }
+});
+</script>
+</body>
+</html>
