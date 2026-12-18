@@ -83,11 +83,19 @@ function parseFrontmatter(md) {
   const m = /^---\r?\n([\s\S]*?)\r?\n---/.exec(md);
   const meta = {};
   if (m) {
+    let inMetaBlock = false;   // v1.4: agentskills.io 规范把 version/category 收进 metadata 块，缩进行捕获为 metadata_<key>
     for (const line of m[1].split(/\r?\n/)) {
       const i = line.indexOf(':');
       if (i > 0 && !line.startsWith(' ') && !line.startsWith('#')) {
         const k = line.slice(0, i).trim(), v = line.slice(i + 1).trim().replace(/^["']|["']$/g, '');
-        if (k && v) meta[k] = v;
+        if (k && v) { meta[k] = v; inMetaBlock = (k === 'metadata' && v === ''); }
+        else if (k === 'metadata') inMetaBlock = true;
+        continue;
+      }
+      if (inMetaBlock && line.startsWith('  ')) {
+        const j = line.indexOf(':');
+        const k = 'metadata_' + line.slice(0, j).trim(), v = line.slice(j + 1).trim().replace(/^["']|["']$/g, '');
+        if (j > 0 && v && !(k.slice(10) in meta)) meta[k] = v;
       }
     }
   }
@@ -115,7 +123,7 @@ function skillDetail(id) {
     id,
     name: fm.name || id,
     description: fm.description || '',
-    version: fm.version || '1.0.0',
+    version: fm.version || fm.metadata_version || '1.0.0',   // v1.4 规范合规技能 version 在 metadata 块
     category: meta.category || '未分类',
     tags: meta.tags || [],
     downloads: meta.downloads || 0,
@@ -810,7 +818,7 @@ route('POST', /^\/api\/apis$/, async (req, res) => {
   if (!meta.apis) meta.apis = {};
   const prev = meta.apis[id] || {};
   meta.apis[id] = {
-    version: fm.version || body.version || prev.version || '1.0.0',
+    version: fm.version || fm.metadata_version || body.version || prev.version || '1.0.0',
     category: fm.category || body.category || prev.category || '综合合集',
     tags: (fm.tags ? String(fm.tags).split(/,\s*/) : body.tags) || prev.tags || [],
     description: fm.description || body.description || prev.description || '',
